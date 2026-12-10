@@ -79,6 +79,7 @@ def run(claim: Claim, workdir: Path) -> AgentResult:
             evidences.append(evidence)
 
         # 5. Image raster -> contrôle qualité
+                # 5. Image raster → contrôle qualité + YOLO
         elif full_path.suffix.lower() in [".png", ".jpg", ".jpeg"]:
             is_valid, blur_var, brightness, quality_score = check_image_quality(full_path)
             if not is_valid:
@@ -87,19 +88,39 @@ def run(claim: Claim, workdir: Path) -> AgentResult:
                     error=f"Image de mauvaise qualité (flou: {blur_var:.1f}, lum: {brightness:.1f}): {att.path}",
                     latency_ms=10.0,
                 )
-            file_stem = full_path.stem
-            evidence = Evidence(
-                evidence_id=f"ev-image-{file_stem}",
-                source_type="image",
-                source_ref=str(att.path),
-                claim=f"Analyse raster de {att.path}",
-                confidence=quality_score,
-                attributes={
+
+            # Tenter YOLO (fallback si modèle absent — le plan exige que YOLO soit optionnel)
+            try:
+                from .vision_yolo import VehicleDamageDetector
+                detector = VehicleDamageDetector()
+                yolo_result = detector.predict(full_path)
+                method = "yolov8n_seg_vehide"
+            except (FileNotFoundError, ImportError) as e:
+                # Modèle absent → on retourne une preuve minimale, jamais un crash
+                yolo_result = {
+                    "damage_present": False,
                     "zone": "unknown",
                     "severity": "unknown",
-                    "damage_present": False,
                     "area_ratio": 0.0,
                     "quality": quality_score,
+                    "detected_classes": [],
+                }
+                method = "raster_no_yolo"
+
+            evidence = Evidence(
+                evidence_id=f"ev-image-{full_path.stem}",
+                source_type="image",
+                source_ref=str(att.path),
+                claim=f"YOLO detection on {att.path}",
+                confidence=float(yolo_result["quality"]),
+                attributes={
+                    "zone": yolo_result["zone"],
+                    "severity": yolo_result["severity"],
+                    "damage_present": yolo_result["damage_present"],
+                    "area_ratio": yolo_result["area_ratio"],
+                    "quality": quality_score,
+                    "method": method,
+                    "detected_classes": yolo_result.get("detected_classes", []),
                 },
             )
             evidences.append(evidence)
