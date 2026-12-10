@@ -1,3 +1,4 @@
+
 .env
 .env.*
 !.env.example
@@ -11,11 +12,25 @@ participants-github.csv
 invite-results-*.csv
 HackShield-2026-Data-AI-participants.xlsx
 participants-email-list*.txt
-data/vehide/image/
-data/vehide/*.json
-data/vehide/validation/validation
-data/external/
-*.zip
-kaggle.json
+
+# Python environment
 .venv/
+*.pyc
+
+# Dataset and external data
+data/vehide/
+data/external/
+kaggle.json
+
+# Generated outputs
+/data/output/
+/data/vehide_yolo/
+/data/vehide_yolo.zip
+/runs/
+
+# Model checkpoints
 *.ckpt
+*.pt
+
+# Archives
+*.zip
