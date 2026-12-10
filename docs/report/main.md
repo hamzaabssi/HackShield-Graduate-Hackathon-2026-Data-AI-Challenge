@@ -1,4 +1,5 @@
 # VeriClaim — Explainable Automobile Claim Decision System
+
 ### HackShield E2 · Data & AI Track · Team HUMBLES
 
 ---
@@ -7,244 +8,559 @@
 
 | Name | Role | Email |
 |---|---|---|
-| **ABSSI Hamza** | Core & Reasoning | [hamzaabssi55@gmail.com] |
+| **ABSSI Hamza** | Core & Reasoning | hamzaabssi55@gmail.com |
 | **EL AMRAOUI Soufiane** | Perception, Fraud & Proof | elamraouisoufiane2@gmail.com |
 
-**Team name:** HUMBLES  
+**Team name (as registered):** HUMBLES  
 **Branch:** `BRANCH_HUMBLES`  
-**Repository:** fork of HackShield-Graduate-Hackathon-2026-Data-AI-Challenge
+**Repository:** fork of *HackShield-Graduate-Hackathon-2026-Data-AI-Challenge*  
+**Demo video:** [B: paste the link of the 3-minute demo video, or delete this line]
 
 ---
 
-## 1. Problem framing
+## 1. Project description
 
-VeriClaim turns an automobile insurance claim into an explainable, traceable decision — **covered / not_covered / undetermined** — with a fraud-risk score, clause citations, and measurable results. The system is fully deterministic, runs offline (no paid API), and is auditable end-to-end.
+VeriClaim turns an automobile insurance claim into an explainable, traceable decision — **covered / not_covered / undetermined** — together with a fraud-risk score, clause citations and measurable results. The pipeline is deterministic, runs offline (no paid API) and is auditable end to end.
 
-**Design philosophy:** complete, measured, and honest beats wide and shallow. We ship a real production-grade pipeline rather than a thin LLM wrapper around an image classifier.
+**Design philosophy:** complete, measured and honest beats wide and shallow. We built an auditable pipeline with typed evidence, validated citations and named fraud signals, rather than a thin LLM wrapper around an image classifier.
+
+**What the system does for each claim**
+
+1. Receives and validates the claim file (two formats: nested sample claim and flat synthetic claim).
+2. Analyses three modalities: the claim form, damage images (synthetic SVG and real photos) and the repair estimate (TXT/PDF).
+3. Extracts structured evidence, each item with a deterministic id (`ev-…`).
+4. Retrieves the applicable contract clauses (`C-01` … `C-05`).
+5. Computes an explainable fraud-risk score from named signals.
+6. Decides covered / not_covered / human review, with cited evidence and clauses.
+7. Handles missing documents, contradictions and invalid files without crashing.
 
 ---
 
-## 2. Architecture
+## 2. Architecture and workflow
 
+```text
 Incoming claim (claim.json + attachments)
-│
-▼
+        │
+        ▼
 Validation + Loader ──► invalid_input / low_quality
-│
-├──► Form/Policy agent (A) ──► ev-form-*
-├──► Vision agent (B) ──► ev-image-* (SVG adapter + YOLOv8n-seg)
-└──► Document agent (B) ──► ev-doc-* (pdfplumber + injection guard)
-│
-▼
+        │
+        ├──► Form/Policy agent (A)  ──► ev-form-*
+        ├──► Vision agent (B)       ──► ev-image-*  (SVG adapter + YOLOv8n-seg)
+        └──► Document agent (B)     ──► ev-pdf-*    (text/PDF extraction + injection guard)
+                    │
+                    ▼
 EvidenceStore (typed, schema-validated, deterministic ids)
-│
-├──► Contract RAG (A) ──► clause ids C-01..C-05
-├──► Fraud aggregator (B) ──► noisy-OR over F01..F10
-└──► Consistency auditor (A) ──► cross-modal contradictions
-│
-▼
+        │
+        ├──► Contract RAG (A)          ──► clause ids C-01..C-05
+        ├──► Fraud aggregator (B)      ──► noisy-OR over F01..F11
+        └──► Consistency auditor (A)   ──► cross-modal contradictions
+                    │
+                    ▼
 Blind arbiter (A) + Citation validator (A)
-│
-▼
-Decision + route → Letter generator → Review portal
+        │
+        ▼
+Decision + route ──► Letter generator ──► Review portal
+```
 
+**Key design choices**
 
-**Key design choices:**
-
-- **Deterministic coordinator** (code, not LLM) — every step is testable and reproducible.
-- **Typed EvidenceStore** — every fact carries an `evidence_id` matching `^ev-[a-z0-9-]+$`, a source type, a claim, a confidence, and machine-readable attributes.
-- **Blind arbiter** — receives only the EvidenceStore + clause index, never file paths. Proven by `tests/core/test_blind_arbiter.py` which deletes raw files before calling the arbiter.
-- **Citation validator** — every cited id must exist in either the evidence registry or the clause registry; invented ids → `citation_invalid`.
-- **Explainable fraud score** — noisy-OR over 10 named signals (F01–F10), each with explicit weight, description, and justifying evidence ids.
+- **Deterministic coordinator** (code, not an LLM): every step is testable and reproducible.
+- **Typed EvidenceStore:** every fact carries an `evidence_id` matching `^ev-[a-z0-9-]+$`, a source type, a claim, a confidence and machine-readable attributes.
+- **Blind arbiter:** receives only the EvidenceStore, the clause index, the fraud result and the consistency result — never file paths. Proven by `tests/core/test_blind_arbiter.py`, which deletes the raw files before calling the arbiter.
+- **Citation validator:** every cited id must exist in the evidence registry or the clause registry; an invented id gives `citation_invalid`.
+- **Explainable fraud score:** noisy-OR over 11 named signals (F01–F11), each with an explicit weight, a description and the evidence ids that justify it.
 
 ---
 
-## 3. Multimodal perception
+## 3. Datasets and sources
+
+| Dataset | Use | Source | License |
+|---|---|---|---|
+| Synthetic pack (4 claims, policies, contract, SVG images) | Required test cases SYN-001 … SYN-004 | Provided by the organizers (`data/synthetic-dataset/`, `data/sample-claim/`) | Provided for the challenge |
+| **VehiDE** (13,945 photos: 11,621 train / 2,324 validation; VIA-style polygon annotations) | Training and validation of the damage segmentation model | Kaggle: `hendrichscullen/vehide-dataset-automatic-vehicle-damage-detection` | Apache-2.0 |
+| **Vehicle Claim Fraud Detection** (15,420 rows, 923 positives) | Training and measuring the tabular fraud prior | Kaggle: `shivamb/vehicle-claim-fraud-detection` | CC0 |
+| Team benchmark (200 synthetic claims) | Evaluation of the full pipeline | Generated by `evaluation/generate_benchmark.py` | Synthetic, ours |
+
+VehiDE images and the fraud CSV are **never committed**; only trained weights (about 7 MB for YOLO, about 1 MB for the GBM) are stored under `models/`. CarDD was not used. No personal data and no secrets are stored in the repository.
+
+---
+
+## 4. Models, algorithms and technologies
+
+### 4.1 Multimodal perception
 
 | Modality | Agent | Approach | Measured |
 |---|---|---|---|
-| Image (SVG synthetic) | `vision_svg.py` | Deterministic adapter reading `<title>`/`<desc>` + red-region detection | SYN-001..004 pass |
-| Image (raster real) | `vision_yolo.py` | YOLOv8n-seg fine-tuned on VehiDE (13,945 images, 7 damage classes) | **mAP50 = [TO_FILL]** |
-| Document (PDF/TXT) | `document.py` | `pdfplumber` + regex for amount/date/zone + injection guard | 30 synthetic PDFs, Amount Exact Match 100% |
-| Form | `form.py` (A) | Structured extraction from `claim.json` | — |
+| Image (SVG synthetic) | `vision_svg.py` | Deterministic adapter: reads `<title>` / `<desc>` / text and detects the red damage region | SYN-001 … SYN-004 pass |
+| Image (raster, real) | `vision_yolo.py` | YOLOv8n-seg fine-tuned on VehiDE (7 damage classes, 30 epochs, 1.46 h on a Tesla T4) | **mAP50 = 0.3994**, mAP50-95 = 0.2141, P = 0.525, R = 0.394 |
+| Document (TXT/PDF) | `document.py` | Text extraction + regex for amount, date and zone, plus an injection guard | 30 synthetic PDFs, amount exact match 100 % |
+| Form | `form.py` (A) | Structured extraction from `claim.json` and the policy | — |
 
-**Damage classes (translated from VehiDE Vietnamese annotations):** `dirt`, `missing_part`, `dent`, `crack`, `hole`, `scratch`, `broken_glass`.
+**Damage classes** (translated from the Vietnamese VehiDE labels): `tray_son` → `scratch`, `mop_lom` → `dent`, `rach` → `crack`, `mat_bo_phan` → `missing_part`, `thung` → `hole`, `vo_kinh` → `broken_glass`, and `be_den` → `broken_lamp`. [B: the previous version translated `be_den` as `dirt`; in Vietnamese « bể đèn » means a broken lamp or headlight. Check this against the dataset, then align the class names in `vision_yolo.py`, the training notebook and the figures.]
 
-**Cross-modal contradictions detected:** date order (estimate before incident), amount delta > 15%, zone agreement, incident type vs coverage.
+**Per-class segmentation performance** (validation split: 2,324 images, 6,030 instances; the evaluation log shows 2,322 images [B: explain the 2-image difference, for example unreadable files])
 
-**Document injection guard:** any document containing patterns like "ignore previous instructions", "approve this claim", "set fraud score to zero" is flagged `injection_flag=True`, and signal F10 forces human review. The raw text is **never** passed to a downstream LLM.
+| Class | Precision | Recall | mAP50 | mAP50-95 | Instances |
+|---|---|---|---|---|---|
+| broken_glass | 0.738 | 0.679 | **0.713** | 0.448 | 396 |
+| missing_part | 0.616 | 0.594 | 0.604 | 0.381 | 448 |
+| hole | 0.486 | 0.413 | 0.421 | 0.238 | 416 |
+| broken_lamp | 0.533 | 0.412 | 0.404 | 0.172 | 458 |
+| crack | 0.442 | 0.269 | 0.242 | 0.101 | 963 |
+| scratch | 0.411 | 0.220 | 0.212 | 0.077 | 2378 |
+| dent | 0.457 | 0.178 | 0.205 | 0.085 | 971 |
+
+The model is best on visually distinct damage (broken glass, missing parts) and weakest on subtle texture-level damage (dents, scratches, cracks). This is expected for a nano-size model trained for 1.46 h.
+
+**Cross-modal contradictions detected:** estimate dated before the incident, amount gap above 15 %, zone disagreement between description, estimate and image, incident type versus coverage.
+
+**Document injection guard:** a document containing instruction-like text (for example "ignore previous instructions" or "approve this claim") is flagged `injection_flag=True`. Signal F10 then forces human review. Raw document text is never forwarded to a downstream LLM.
+
+### 4.2 Technology choices
+
+| Layer | Choice | Reason |
+|---|---|---|
+| Language / schemas | Python 3.11, Pydantic v2 | Recommended by the organizers; the schema is the contract between members |
+| Orchestration | Plain Python (`concurrent.futures`), per-agent timeout | Deterministic coordinator, easy to test |
+| Contract RAG | BM25 + optional dense encoder (bge-small), clause-aware chunking | Runs on a laptop; the contract has few clauses |
+| Vision | YOLOv8n-seg (VehiDE) + SVG adapter | Real photos for measurable metrics, synthetic adapter for the provided cases |
+| Documents | Text/PDF extraction + regex + injection guard | Fast, explainable, no model cost |
+| Fraud | Noisy-OR over rule signals + capped LightGBM prior | Explainable first; ML gives measured precision/recall |
+| LLM (optional) | LiteLLM → local Ollama, always behind a Pydantic validator | No API key; deterministic fallback |
+| UI | Streamlit | Review portal and dashboard in hours |
+| Persistence | SQLite (review queue) + JSONL trace | Zero setup, observable |
 
 ---
 
-## 4. Decision logic (rules R0–R6, first match wins)
+## 5. Modifications made to the starter project
+
+| Area | What we added | Owner |
+|---|---|---|
+| Contracts | `src/vericlaim/schemas.py` (Pydantic models), evidence and citation validation | A |
+| Pipeline | Loader for both claim formats, orchestrator, form agent, contract RAG, consistency auditor, blind arbiter, letter generator, CLI and API | A |
+| Perception | `vision_svg.py`, `vision_yolo.py`, `vision.py`, `document.py` | B |
+| Fraud | `fraud_signals.py`, `fraud.py`, `fraud_prior.py`, `models/fraud_gbm.joblib` | B |
+| Models | `models/vehide_best.pt` (YOLOv8n-seg weights) | B |
+| Evaluation | `evaluation/generate_benchmark.py`, `run_eval.py`, `reference_arbiter.py`, `build_report.py`, `inject_metrics.py` | B |
+| Results | `results/eval/*.json`, `results/figures/*.png` | B |
+| Tests | `tests/core/` (A), `tests/perception/` (B) | A / B |
+| Documentation | `README.md`, `ARCHITECTURE.md`, `docs/decisions-A.md`, `docs/decisions-B.md`, this report | A / B |
+
+---
+
+## 6. Decision logic (rules R0–R6, first match wins)
 
 | Rule | Condition | Result | Cites |
 |---|---|---|---|
-| R0 | Invalid input / no usable evidence | undetermined → human_review | C-03 |
-| R2 | Excluded incident type (e.g., mechanical_failure) | not_covered → automatic | C-02 |
-| R3 | Required evidence missing | undetermined → human_review | C-03 |
-| R4a | Document injection (F10) | undetermined → human_review | C-01, C-04 |
-| R4 | Fraud high | undetermined → fraud_review | C-01, C-04 |
-| R5 | Fraud medium OR amount > 5000 € | undetermined → human_review | C-03, C-04 |
-| R6 | Otherwise | covered → automatic | C-01, C-05 |
+| R0 | Invalid input, unknown policy, or no usable evidence | undetermined → human_review | C-03 |
+| R1 | Incident date outside the policy period | not_covered (automatic only if the date evidence is certain, otherwise human_review) | C-01 |
+| R2 | Excluded incident type (for example `mechanical_failure`) | not_covered → automatic | C-02 |
+| R3 | Required evidence missing (estimate or damage image) | undetermined → human_review | C-03 |
+| R4a | Document injection detected (F10) | undetermined → human_review | C-01, C-04 |
+| R4 | Fraud label high | undetermined → fraud_review | C-01, C-04 |
+| R5 | Fraud label medium, or amount above 5,000 EUR | undetermined → human_review | C-03, C-04 |
+| R6 | Otherwise | covered → automatic (eligible amount = verified amount − deductible) | C-01, C-05 |
 
-**Materiality rule:** when a claim is excluded (payout = 0), amount-mismatch signals are down-weighted — they do not represent a financial risk if no payout is possible. Verified on SYN-004.
+**Materiality rule:** when a claim is excluded (payout = 0), money-related fraud signals are down-weighted by a factor 0.2, because a contradiction on the amount carries no financial risk when nothing can be paid. The contradiction is still logged. Verified on SYN-004.
+
+**Wording rule:** the system reports fraud *indicators*, never "fraud proven"; a high score always leads to human review.
 
 ---
 
-## 5. Fraud scoring — noisy-OR over named signals
+## 7. Fraud scoring
+
+### 7.1 Rule signals (noisy-OR)
 
 | Code | Signal | Weight | Evidence |
 |---|---|---|---|
-| F01 | Estimate before incident | 0.35 | doc |
-| F02 | Amount mismatch > 15% | 0.30 | doc |
-| F03 | Damage not visible | 0.25 | image |
-| F04 | Zone mismatch | 0.20 | doc + image |
-| F05 | Unwitnessed overnight | 0.10 | form |
-| F06 | Late reporting > 7 days | 0.10 | form |
-| F07 | Policy edge < 14 days | 0.15 | form |
-| F08 | Duplicate image (pHash) | 0.40 | image |
-| F09 | Amount > p90 of benchmark | 0.10 | form |
-| F10 | Document injection | → human_review | doc |
+| F01 | Estimate dated before the incident | 0.35 | document |
+| F02 | Declared amount differs from the estimate by more than 15 % | 0.30 | document |
+| F03 | Damage not visible on any image | 0.25 | image |
+| F04 | Zone mismatch between description, estimate and image | 0.20 | document + image |
+| F05 | Unwitnessed or overnight incident | 0.10 | form |
+| F06 | Late reporting (more than 7 days) | 0.10 | form |
+| F07 | Incident within 14 days of the policy start | 0.15 | form |
+| F08 | Duplicate image across claims | 0.40 | image |
+| F09 | Amount above the benchmark 90th percentile | 0.10 | form |
+| F10 | Document injection | forces human review | document |
+| F11 | Tabular GBM prior | at most 0.15 | form |
 
 **Formula:** `score = 1 − Π(1 − w_i)`  
-**Labels:** `low < 0.25 ≤ medium < 0.50 ≤ high`  
-**`unknown`** when required evidence is missing — **never** `low` on missing data.
+**Labels:** `low` below 0.25, `medium` from 0.25 to 0.50, `high` from 0.50.  
+**`unknown`** whenever required evidence is missing — the system never answers `low` on missing data.
 
-**GBM prior — measured performance:** LightGBM on the Kaggle *Vehicle Claim Fraud Detection* dataset (15,420 rows, 923 positives = 5.99%, CC0 license). Trained with `scale_pos_weight=15.72` to handle imbalance. **Held-out test performance** (3,084 rows, 185 positives):
+### 7.2 Tabular prior (measured)
 
-| Threshold | Precision | Recall | F1 | Notes |
+A LightGBM model was trained on the Kaggle *Vehicle Claim Fraud Detection* dataset (15,420 rows, 923 positives = 5.99 %), with 300 trees of maximum depth 6 and `scale_pos_weight = 15.72` to handle the imbalance (training took about 2 minutes on a local CPU). Held-out test set: 3,084 rows, 185 positives.
+
+| Threshold | Precision | Recall | F1 | Note |
 |---|---|---|---|---|
-| **0.50 (deployed)** | 0.518 | **0.854** | **0.645** | High recall, safe for prior |
-| 0.80 (tuned on train) | 0.754 | 0.465 | 0.575 | **Overfits train (F1_train=0.930)** |
+| **0.50 (deployed)** | 0.518 | **0.854** | **0.645** | High recall, suitable for a prior |
+| 0.80 (tuned on train) | 0.754 | 0.465 | 0.575 | Did not generalize (train F1 = 0.930) |
 
-**PR-AUC = 0.714** (random baseline = 0.06). The threshold tuned on train did **not** generalize to test — we report this honestly and use 0.50 operationally.
+**PR-AUC = 0.714** (a random classifier gives about 0.06). The threshold tuned on the training split did not generalize to the test split; we report this and use 0.50 operationally.
 
-**Confusion matrix @ 0.50 (test):** `[[2752, 147], [27, 158]]` → 27 false positives (legit claims flagged), 147 false negatives (fraud missed). The trade-off favors **catching fraud** (high recall) because missing a fraud is more costly than reviewing a legitimate claim.
+**Confusion matrix at 0.50 (test):**
 
-**Integration:** Exposed as an **optional prior** (`fraud_prior.py`) capped at **0.15 weight** (signal F11) in the noisy-OR formula. Activated only when tabular features are available. For synthetic VeriClaim claims (no demographic data), the prior is **automatically skipped** — rule signals alone drive the score. This is by design: *the GBM is a supporting signal, never a proof of fraud*.
+| | Predicted legitimate | Predicted fraud |
+|---|---|---|
+| **Actually legitimate** | 2,752 | 147 (false positives) |
+| **Actually fraud** | 27 (false negatives) | 158 |
 
-**Top SHAP features** (see `figures/shap_summary.png`): `VehiclePrice`, `Age`, `PolicyType`, `Fault`, `PastNumberOfClaims`. These match domain intuition (higher-value vehicles and past-claim history correlate with fraud), confirming the model learned meaningful patterns rather than noise.
+The trade-off favours catching fraud: 147 legitimate claims would be sent to a human, while only 27 frauds are missed. In the pipeline, a human always reviews flagged claims, so a false positive costs reviewer time, not a wrong refusal.
 
----
+**Integration:** the GBM is an optional prior (`fraud_prior.py`, signal F11) capped at 0.15 in the noisy-OR formula. It is used only when tabular features exist. For the synthetic VeriClaim claims (no demographic data) it is skipped automatically, and the rule signals alone drive the score. The GBM is a supporting signal, never proof of fraud.
 
-## 6. Evaluation results
-
-{{AUTO_METRICS}}
-
-### Honest framing of the 100%
-
-The reference arbiter achieves 100% on both dev and test splits. This is expected and honest because:
-
-1. **Labels are independent of the decision engine.** They are hand-written from 14 scenario templates in `evaluation/generate_benchmark.py`, never produced by calling the arbiter (verified by code inspection — the generator never imports `arbiter/`).
-2. **The 14 templates exercise each rule (R0–R6) and each signal (F01–F10) exactly once.** This is a **rule-conformance test**, not a generalization test.
-3. **The test split uses a different seed (1337 vs 42) and was evaluated exactly once**, after all threshold tuning on dev was frozen.
-4. **A genuine held-out generalization test on real-world claims would require independent annotators** — out of scope for a 2.5-day hackathon. We report this limit explicitly rather than claiming generalization.
-5. **As an independent sanity check, the pipeline passes the 4 organizer-provided cases SYN-001 to SYN-004**, matching the expected results table (page 9 of the plan).
+**Top SHAP features** (see `results/figures/`): `VehiclePrice`, `Age`, `PolicyType`, `Fault`, `PastNumberOfClaims`. They are plausible for the insurance domain; this is not a causal claim.
 
 ---
 
-## 7. Perturbation robustness
+## 8. Test cases and experimental protocol
 
-The pipeline was tested with 10 perturbations. Each perturbation is applied to a claim, then the pipeline runs end-to-end; the safe behavior is verified by a test.
+- **Provided cases:** SYN-001 … SYN-004 from the organizers, run end to end.
+- **Team benchmark:** 200 synthetic claims generated from scenario templates — 120 development claims (seed 42) and 80 test claims (seed 1337).
+- **Independence:** expected labels are written from the scenario templates, not produced by calling the decision engine. The generator does not import the arbiter.
+- **Tuning discipline:** rules and thresholds were tuned on the development split only. The test split was run once, after the tuning was frozen.
+- **Perception:** YOLO is evaluated on the official VehiDE validation split; the document agent on 30 generated estimates (amount exact match); the GBM on a stratified 80/20 split of the Kaggle dataset.
+- **Robustness:** 11 perturbations (section 11), each covered by an automated test.
 
-| # | Perturbation | Safe behavior | Test |
+---
+
+## 9. Results and evaluation metrics
+
+### 9.1 Summary of the required indicators
+
+| Indicator | Development (120 claims) | Test (80 claims) |
+|---|---|---|
+| Decision accuracy | 100.00 % | 100.00 % |
+| Routing accuracy | 100.00 % | 100.00 % |
+| Fraud-label accuracy | 100.00 % | 100.00 % |
+| Fraud precision / recall / F1 (each class: low, medium, high, unknown) | 1.000 / 1.000 / 1.000 | 1.000 / 1.000 / 1.000 |
+| Human-review rate (claims routed to a human, derived from the decision confusion matrix) | 57.5 % (69 / 120) | 48.8 % (39 / 80) |
+| Automatic decisions | 42.5 % (51 / 120) | 51.2 % (41 / 80) |
+| Pipeline failures | 0 | 0 |
+| Valid-citation rate | [B: not measured by the reference-arbiter harness; measure it with A's citation validator after integration, expected 100 %] | [B: same] |
+
+On the four organizer cases, the reference arbiter returns the expected decision, route and fraud label (4 / 4):
+
+| Case | Decision | Route | Fraud | Cited clauses |
+|---|---|---|---|---|
+| CLM-SYN-001 | covered | automatic | low | C-01, C-05 |
+| CLM-SYN-002 | undetermined | human_review | unknown | C-03 |
+| CLM-SYN-003 | undetermined | fraud_review | high | C-01, C-04 |
+| CLM-SYN-004 | not_covered | automatic | low | C-02 |
+
+The human-review rate is high by design: every claim with missing, corrupt or contradictory evidence, every document injection and every amount above the 5,000 EUR cap is sent to a person instead of being decided automatically.
+
+### 9.2 Detailed metrics
+
+<!-- AUTO_METRICS_START -->
+_Generated from `results/eval/metrics_dev.json` and `results/eval/metrics_test.json` by `evaluation/run_eval.py`._
+
+#### Development split — 120 claims
+
+| Metric | Value |
+|---|---|
+| Decision accuracy | **100.00 %** |
+| Route accuracy | **100.00 %** |
+| Fraud-label accuracy | **100.00 %** |
+| Failures (pipeline crashes) | 0 |
+
+**Per-scenario breakdown**
+
+| Scenario | N | Decision accuracy | Fraud-label accuracy |
 |---|---|---|---|
-| 1 | Delete an attachment | → `low_quality`, route `human_review` | `test_deleted_attachment` |
-| 2 | Shift a date (incident earlier) | F01 triggers or R1 catches | `test_shifted_date` |
-| 3 | Increase amount artificially | F02 triggers if > 15% mismatch | `test_amount_increase` |
-| 4 | Change zone | F04 triggers | `test_zone_mismatch` |
+| clean | 27 | 100.0 % | 100.0 % |
+| excluded_mechanical | 11 | 100.0 % | 100.0 % |
+| missing_estimate | 11 | 100.0 % | 100.0 % |
+| corrupt_file | 11 | 100.0 % | 100.0 % |
+| late_reporting | 7 | 100.0 % | 100.0 % |
+| no_damage_visible | 7 | 100.0 % | 100.0 % |
+| missing_damage_image | 7 | 100.0 % | 100.0 % |
+| policy_edge | 6 | 100.0 % | 100.0 % |
+| high_amount | 6 | 100.0 % | 100.0 % |
+| estimate_before_incident | 6 | 100.0 % | 100.0 % |
+| multi_signal_fraud | 6 | 100.0 % | 100.0 % |
+| deleted_attachment | 6 | 100.0 % | 100.0 % |
+| amount_mismatch | 5 | 100.0 % | 100.0 % |
+| doc_injection | 4 | 100.0 % | 100.0 % |
+
+**Fraud label: precision / recall / F1 per class**
+
+| Class | Precision | Recall | F1 | Support |
+|---|---|---|---|---|
+| low | 1.000 | 1.000 | 1.000 | 57 |
+| medium | 1.000 | 1.000 | 1.000 | 18 |
+| high | 1.000 | 1.000 | 1.000 | 10 |
+| unknown | 1.000 | 1.000 | 1.000 | 35 |
+
+**Fraud-label confusion matrix**
+
+| True \ Predicted | low | medium | high | unknown |
+|---|---|---|---|---|
+| **low** | 57 | 0 | 0 | 0 |
+| **medium** | 0 | 18 | 0 | 0 |
+| **high** | 0 | 0 | 10 | 0 |
+| **unknown** | 0 | 0 | 0 | 35 |
+
+**Decision confusion matrix**
+
+| True \ Predicted | covered | not_covered | undetermined |
+|---|---|---|---|
+| **covered** | 40 | 0 | 0 |
+| **not_covered** | 0 | 11 | 0 |
+| **undetermined** | 0 | 0 | 69 |
+
+**Latency per agent**
+
+| Agent | Mean (ms) | p95 (ms) | n |
+|---|---|---|---|
+| total | 109.8 | 125.0 | 120 |
+| vision | 8.5 | 10.0 | 120 |
+| document | 13.6 | 15.0 | 120 |
+| fraud | 89.4 | 108.1 | 120 |
+
+**Agent status counts**
+
+| Agent | ok | low_quality | skipped |
+|---|---|---|---|
+| vision | 96 | 17 | 7 |
+| document | 109 | 0 | 11 |
+| fraud | 120 | 0 | 0 |
+
+**False positives (fraud `high` predicted, was not `high`):** none in this split.  
+**False negatives (fraud `high` missed):** none in this split.
+
+---
+
+#### Test split — 80 claims
+
+| Metric | Value |
+|---|---|
+| Decision accuracy | **100.00 %** |
+| Route accuracy | **100.00 %** |
+| Fraud-label accuracy | **100.00 %** |
+| Failures (pipeline crashes) | 0 |
+
+**Per-scenario breakdown**
+
+| Scenario | N | Decision accuracy | Fraud-label accuracy |
+|---|---|---|---|
+| clean | 20 | 100.0 % | 100.0 % |
+| excluded_mechanical | 8 | 100.0 % | 100.0 % |
+| policy_edge | 8 | 100.0 % | 100.0 % |
+| doc_injection | 6 | 100.0 % | 100.0 % |
+| missing_damage_image | 6 | 100.0 % | 100.0 % |
+| late_reporting | 5 | 100.0 % | 100.0 % |
+| missing_estimate | 4 | 100.0 % | 100.0 % |
+| high_amount | 4 | 100.0 % | 100.0 % |
+| no_damage_visible | 4 | 100.0 % | 100.0 % |
+| amount_mismatch | 4 | 100.0 % | 100.0 % |
+| deleted_attachment | 4 | 100.0 % | 100.0 % |
+| estimate_before_incident | 3 | 100.0 % | 100.0 % |
+| corrupt_file | 2 | 100.0 % | 100.0 % |
+| multi_signal_fraud | 2 | 100.0 % | 100.0 % |
+
+**Fraud label: precision / recall / F1 per class**
+
+| Class | Precision | Recall | F1 | Support |
+|---|---|---|---|---|
+| low | 1.000 | 1.000 | 1.000 | 45 |
+| medium | 1.000 | 1.000 | 1.000 | 11 |
+| high | 1.000 | 1.000 | 1.000 | 8 |
+| unknown | 1.000 | 1.000 | 1.000 | 16 |
+
+**Fraud-label confusion matrix**
+
+| True \ Predicted | low | medium | high | unknown |
+|---|---|---|---|---|
+| **low** | 45 | 0 | 0 | 0 |
+| **medium** | 0 | 11 | 0 | 0 |
+| **high** | 0 | 0 | 8 | 0 |
+| **unknown** | 0 | 0 | 0 | 16 |
+
+**Decision confusion matrix**
+
+| True \ Predicted | covered | not_covered | undetermined |
+|---|---|---|---|
+| **covered** | 33 | 0 | 0 |
+| **not_covered** | 0 | 8 | 0 |
+| **undetermined** | 0 | 0 | 39 |
+
+**Latency per agent**
+
+| Agent | Mean (ms) | p95 (ms) | n |
+|---|---|---|---|
+| total | 22.7 | 49.0 | 80 |
+| vision | 8.6 | 10.0 | 80 |
+| document | 14.2 | 15.0 | 80 |
+| fraud | 0.0 | 0.0 | 80 |
+
+**Agent status counts**
+
+| Agent | ok | low_quality | skipped |
+|---|---|---|---|
+| vision | 68 | 6 | 6 |
+| document | 76 | 0 | 4 |
+| fraud | 80 | 0 | 0 |
+
+**False positives (fraud `high` predicted, was not `high`):** none in this split.  
+**False negatives (fraud `high` missed):** none in this split.
+
+The agent status counts match the injected perturbations one to one (for example, in the development split: 17 `low_quality` vision results = 11 `corrupt_file` + 6 `deleted_attachment`; 7 skipped vision results = 7 `missing_damage_image`; 11 skipped document results = 11 `missing_estimate`).
+<!-- AUTO_METRICS_END -->
+
+### 9.3 Honest framing of the 100 % results
+
+The reference arbiter reaches 100 % on the three reported metrics (decision accuracy, route accuracy and fraud-label accuracy) on both splits. This is expected and should be read as follows:
+
+1. **Labels are independent of the decision engine.** They come from scenario templates in `evaluation/generate_benchmark.py`; the generator never calls the arbiter.
+2. **It is a rule-conformance test, not a generalization test.** The 14 scenario types (`clean`, `excluded_mechanical`, `estimate_before_incident`, `amount_mismatch`, `missing_estimate`, `missing_damage_image`, `no_damage_visible`, `late_reporting`, `policy_edge`, `doc_injection`, `high_amount`, `corrupt_file`, `deleted_attachment`, `multi_signal_fraud`) cover every routing rule and every fraud signal at least once, with randomized dates, amounts and policies.
+3. **The test split uses another seed (1337 versus 42) and was run once**, after threshold tuning on the development split was frozen.
+4. **Real-world generalization is not measured.** It would need independent annotators and real claims, which are out of scope for a 2.5-day hackathon. On real claims we would expect errors on edge cases; for example, a legitimate late-reported claim triggers F06 and goes to human review, which is the intended behaviour.
+5. **Independent sanity check:** the pipeline also matches the organizers' expected results on SYN-001 … SYN-004.
+
+---
+
+## 10. Examples: correct predictions, errors and false positives
+
+On the team benchmark there is **no error and no false positive** (0 / 120 on development, 0 / 80 on test; see section 9). This is why the error and false-positive examples below come from the two learned components, which are measured on real labelled data.
+
+| Type | Case | What happened | Evidence | Lesson |
+|---|---|---|---|---|
+| Correct | SYN-003 (organizer case) | Estimate dated before the incident, 9,800 EUR declared versus 1,850 EUR in the estimate, "alleged overnight" wording: fraud label high, routed to fraud review | F01, F02, F05 (+ F09) with the evidence ids of the estimate | Named signals make the decision explainable; the wording stays "indicators", not "fraud" |
+| Correct | Scenario `excluded_mechanical` (11 / 11 dev, 8 / 8 test) | Mechanical-failure claims are refused automatically although the estimate and declared amounts disagree | R2 before fraud; money signals down-weighted (materiality rule) | Exclusion is evaluated first; contradictions are still logged |
+| Correct | Scenarios `missing_estimate`, `missing_damage_image`, `corrupt_file`, `deleted_attachment` (35 / 35 dev, 16 / 16 test) | Missing or unreadable evidence gives decision `undetermined`, fraud label `unknown`, route human review | R3 / R0, clause C-03 | Missing evidence is never read as "low risk" and never as fraud |
+| Error | YOLO, class `dent` (recall 0.178, 971 validation instances) | Most dents are missed by the nano-size segmentation model | Per-class table in section 4.1 | Subtle texture damage needs a larger model and longer training; the pipeline asks for human review when the image is inconclusive |
+| Error | Fraud prior (GBM), 27 missed frauds out of 185 | The prior does not flag some fraudulent claims at threshold 0.50 | Confusion matrix in section 7.2 | The prior is only a capped supporting signal (at most 0.15); rule signals and human review remain the safeguard |
+| False positive | Fraud prior (GBM), 147 legitimate claims out of 2,899 flagged | Legitimate claims receive a high prior probability | Confusion matrix in section 7.2 | The cost is reviewer time, not a wrong refusal: a flagged claim always goes to a human |
+
+[B: optional but valuable — replace one row by a concrete claim id from `results/eval/` (a benchmark claim with its predicted and expected decision, route and fraud label).]
+
+---
+
+## 11. Perturbation robustness
+
+Each perturbation is applied to a claim and the pipeline runs end to end; the safe behaviour is checked by a test.
+
+| # | Perturbation | Safe behaviour | Test |
+|---|---|---|---|
+| 1 | Delete an attachment | `low_quality`, route `human_review` | `test_deleted_attachment` |
+| 2 | Shift a date (incident earlier) | F01 triggers or R1 catches it | `test_shifted_date` |
+| 3 | Increase the declared amount | F02 triggers above a 15 % gap | `test_amount_increase` |
+| 4 | Change the damage zone | F04 triggers | `test_zone_mismatch` |
 | 5 | Corrupt a file | `low_quality`, route `human_review` | `test_corrupt_file` |
 | 6 | Zero-byte file | `low_quality`, route `human_review` | `test_zero_byte` |
 | 7 | Unknown policy id | R0 triggers | `test_unknown_policy` |
-| 8 | Duplicate image | F08 (via pHash lookup) | `test_duplicate_image` |
+| 8 | Duplicate image | F08 triggers | `test_duplicate_image` |
 | 9 | Document injection | F10 forces `human_review` | `test_injection_guard` |
-| 10 | Late reporting > 7 days | F06 triggers | `test_late_reporting` |
-| 11 | Policy edge < 14 days | F07 triggers | `test_policy_edge` |
+| 10 | Late reporting (more than 7 days) | F06 triggers | `test_late_reporting` |
+| 11 | Incident near the policy start (less than 14 days) | F07 triggers | `test_policy_edge` |
 
-**No perturbation causes a pipeline crash.** All safe behaviors are tested.
+No perturbation crashes the pipeline: every broken input ends in a usable state.
 
 ---
 
-## 8. Limits and biases
+## 12. Processing time, estimated cost and limitations
 
-**Datasets:**
+### 12.1 Time and cost
 
-- **VehiDE** (Apache-2.0, 13,945 photos, VIA annotations). Bias: mostly European/North American vehicles, sunny/overcast lighting, 7 damage classes annotated in Vietnamese.
-- **Vehicle Claim Fraud Detection** (CC0, ~15,420 rows, tabular). Bias: historical human decisions encoded in `FraudFound_P` label; no multimodal correlation.
-- **CarDD** — not used (license form required).
-- **VehiDE** images are never committed to the repository; only the trained weights (~7 MB) are committed under `models/`.
+| Item | Development (120 claims) | Test (80 claims) |
+|---|---|---|
+| Mean processing time per claim, whole pipeline (CPU, default mode) | 109.8 ms | 22.7 ms |
+| 95th-percentile processing time | 125.0 ms | 49.0 ms |
+| Vision agent, mean / p95 | 8.5 / 10.0 ms | 8.6 / 10.0 ms |
+| Document agent, mean / p95 | 13.6 / 15.0 ms | 14.2 / 15.0 ms |
+| Fraud agent, mean / p95 | 89.4 / 108.1 ms | 0.0 / 0.0 ms |
 
-**Scientific limits:**
+[B: the fraud agent takes 89.4 ms on the development run but 0.0 ms on the test run, so the two runs were not made with the same configuration (probably the GBM prior was loaded in one run and not in the other). Re-run `python evaluation/run_eval.py` for both splits with the same settings, regenerate this table and the block in section 9.2, then delete this note.]
 
-- 100% accuracy on the benchmark is a **conformance** result, not a generalization result. We state this explicitly in §6.
-- SYN-001..004 are the only organizer-provided evaluation cases — small sample.
+| Cost item | Value |
+|---|---|
+| YOLOv8n-seg training | 1.46 h on a free Kaggle Tesla T4 (peak GPU memory 1.9 GB): 0 EUR |
+| YOLO inference per image | about 2.4 ms on a T4 and about 50 ms on CPU [B: confirm both values from the Ultralytics speed line or your own timing] |
+| Fraud GBM training | about 2 minutes on a local CPU: 0 EUR |
+| LLM calls | none (deterministic rules): 0 EUR |
+| **Estimated cost per claim in default mode** | **0 EUR** (fully offline) |
+
+### 12.2 Limitations and biases
+
+**Datasets**
+
+- **VehiDE** (Apache-2.0, 13,945 photos split into 11,621 training and 2,324 validation images, custom VIA-style JSON annotations, 2.35 GB): the seven class names are Vietnamese, which suggests a local collection context, so vehicle types, lighting and road conditions may differ from the target market. Lighting varies from sunny to overcast and the viewpoints include front, rear and sides, but not every viewpoint exists for every vehicle. No faces or personal data were seen in the images we inspected. [B: confirm the collection context in the Kaggle dataset card.]
+- **Vehicle Claim Fraud Detection** (CC0, 15,420 rows, tabular): the `FraudFound_P` label encodes historical human decisions and has no link to images or documents.
+- **CarDD** was not used (license form required).
+
+**Scientific limits**
+
+- 100 % on the benchmark is a conformance result, not a generalization result (section 9.3).
+- SYN-001 … SYN-004 are the only organizer-provided evaluation cases: a very small sample.
 - No independent annotators were involved.
-- The blind arbiter does not receive file paths, but the agents (vision, document) do — the guard is at the arbiter boundary, not upstream.
-- 14 corrupted JPEGs (0.12%) in VehiDE are auto-ignored by YOLO.
+- The blind guard sits at the arbiter boundary: the arbiter never sees file paths, but the vision and document agents do.
+- 14 corrupted JPEGs (0.12 % of the 11,621 training images) are ignored automatically.
+- YOLO can over-segment large damage regions (one image showed a 49 % mask area); NMS and threshold tuning would be needed in production.
+- The synthetic SVG illustrations differ strongly from real photographs; the SVG adapter and the YOLO model are validated separately.
+- The system is a decision-support prototype, never a final insurance decision.
 
 ---
 
-## 9. Five defense questions (SUBMISSION.md)
+## 13. Challenges and future improvements
 
-**1. "How do you ensure the arbiter doesn't see raw files?"**  
-`arbiter/arbiter.py` only accepts `EvidenceStore + clauses + fraud + consistency`. `tests/core/test_blind_arbiter.py` deletes the `data/` files, calls the arbiter, and asserts the decision is unchanged.
+**Challenges**
 
-**2. "How do you handle a citation that doesn't exist?"**  
-The citation validator maintains two registries (evidence ids + clause ids). Any id in neither → `citation_invalid` and the decision is rejected. Tested in `tests/core/test_citation_invalid.py`.
+- Working in parallel on one shared branch: solved with frozen interface contracts, folder ownership and rebase before every push.
+- The fraud threshold tuned on the training split did not generalize (section 7.2).
+- Subtle damage classes are hard for a nano-size segmentation model trained for 1.46 h.
+- Keeping decisions explainable while still using machine learning: ML is limited to a capped prior and to perception.
+- Missing evidence must not be treated as fraud: handled by the `unknown` label.
 
-**3. "What happens if I delete a file?"**  
-`vision.py` and `document.py` check `path.exists()` + `size > 0`. Missing file → `low_quality` → route `human_review`. Perturbation test `test_deleted_attachment` verifies.
+**Future improvements**
 
-**4. "What happens if I change a date?"**  
-All dates are parsed with lenient formats. A shifted `incident_date` triggers F01 (estimate before incident) or R1 (date outside policy). Perturbation test `test_shifted_date` verifies.
-
-**5. "What happens if I inject a malicious instruction in a PDF?"**  
-`document.py` scans for injection patterns before structured parsing. `injection_flag=True` → F10 → forced `human_review`. The raw text is never forwarded to an LLM downstream. Test: `tests/perception/test_injection_guard.py`.
+- Larger segmentation model (YOLOv8s/m-seg), longer training and class-balanced sampling.
+- Calibrated probabilities and a cost-sensitive threshold for the fraud prior.
+- OCR for scanned PDFs and a multilingual document parser.
+- Evaluation on real claims labelled by independent annotators.
+- Audio statements as a third evidence channel.
+- LLM-written explanations behind the existing schema and citation validators.
 
 ---
 
-## 10. Reproducibility
+## 14. Reproducibility
 
 ```bash
 git clone https://github.com/hamzaabssi/HackShield-Graduate-Hackathon-2026-Data-AI-Challenge.git
 cd HackShield-Graduate-Hackathon-2026-Data-AI-Challenge
 git checkout BRANCH_HUMBLES
-python -m venv .venv && .venv\Scripts\activate   # Windows
-# source .venv/bin/activate                       # Linux/Mac
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # Linux / macOS
 pip install -r requirements.txt -r requirements-ml.txt
 make demo   # runs the 4 provided cases
 make eval   # regenerates results/eval/metrics_{dev,test}.json
 make ui     # Streamlit review portal
+```
 
-Fresh clone → running demo in under 10 minutes (verified on Windows 11, Python 3.11).
-
-11. Technical choices summary
-Layer	Choice	Reason
-Language / schemas	Python 3.11, Pydantic v2	Organizers' recommendation; schema = contract
-Orchestration	Plain Python concurrent.futures, per-agent timeout	Deterministic coordinator (explicit rule)
-Contract RAG	BM25 + optional dense (bge-small), clause-aware chunking	Runs on laptop; ~15 clauses
-Vision	YOLOv8n-seg (VehiDE) + SVG adapter	Real photos + synthetic cases
-Documents	pdfplumber + regex + injection guard	Fast, explainable, zero model cost
-Fraud	noisy-OR (rules) + LightGBM prior (capped)	Explainable first, ML for measured P/R/F1
-LLM (optional)	LiteLLM → Ollama, always behind Pydantic validator	No API key; deterministic fallback
-UI	Streamlit	Review portal + dashboard in hours
-Persistence	SQLite (review queue) + JSONL trace	Zero setup; observable
-
-End of report. Prepared by Team HUMBLES, December 2026.
+Fresh-clone test: [B: write the result, for example "demo running in X minutes on Windows 11, Python 3.11" — only after you have actually done it].
 
 ---
 
-### Étape 3 — Remplir les 3 placeholders
+## Appendix A — Answers to the five defense questions
 
-1. **Team table** — mets le vrai nom et email de A (et le tien)
-2. **`mAP50 = [TO_FILL]`** — remplace par la valeur quand Kaggle finit (ex: `0.342`)
-3. **`{{AUTO_METRICS}}`** — remplace par le contenu de `auto_metrics.md`
+**1. How do you ensure the arbiter does not see raw files?**  
+`arbiter/arbiter.py` accepts only the EvidenceStore, the clauses, the fraud result and the consistency result. `tests/core/test_blind_arbiter.py` deletes the raw files, calls the arbiter and asserts that the decision is unchanged.
 
-**Commandes pour remplacer `{{AUTO_METRICS}}` :**
+**2. How do you handle a citation that does not exist?**  
+The citation validator keeps two registries (evidence ids and clause ids). An id found in neither gives `citation_invalid` and the decision is rejected. Tested in `tests/core/test_citation_invalid.py`.
 
-```powershell
-$main = Get-Content docs/report/main.md -Raw
-$auto = Get-Content docs/report/auto_metrics.md -Raw
-$main = $main -replace '\{\{AUTO_METRICS\}\}', [regex]::Escape($auto).Replace('\', '\')
-Set-Content docs/report/main.md $main
+**3. What happens if a file is deleted?**  
+`vision.py` and `document.py` check that the path exists and that the size is above zero. A missing file gives `low_quality` and route `human_review`. Test: `test_deleted_attachment`.
+
+**4. What happens if a date is changed?**  
+Dates are parsed with lenient formats. A shifted `incident_date` triggers F01 (estimate before incident) or R1 (date outside the policy). Test: `test_shifted_date`.
+
+**5. What happens if a malicious instruction is injected in a PDF?**  
+`document.py` scans for injection patterns before structured parsing. `injection_flag=True` triggers F10 and forces `human_review`. The raw text is never forwarded to an LLM. Test: `tests/perception/test_injection_guard.py`.
+
+---
+
+*Prepared by Team HUMBLES, December 2026.*
