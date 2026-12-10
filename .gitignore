@@ -28,9 +28,6 @@ kaggle.json
 /data/vehide_yolo.zip
 /runs/
 
-# Model checkpoints
-*.ckpt
-*.pt
 
 # Archives
 *.zip
