@@ -34,3 +34,5 @@ kaggle.json
 
 # Archives
 *.zip
+
+data/benchmark/

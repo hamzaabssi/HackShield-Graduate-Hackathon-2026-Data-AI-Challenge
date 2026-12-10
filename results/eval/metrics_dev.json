@@ -1,0 +1,218 @@
+{
+  "split": "dev",
+  "n_claims": 120,
+  "failures": 0,
+  "failure_examples": [],
+  "accuracy": {
+    "decision": 1.0,
+    "route": 1.0,
+    "fraud_label": 1.0
+  },
+  "fraud_per_class": {
+    "low": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "support": 57
+    },
+    "medium": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "support": 18
+    },
+    "high": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "support": 10
+    },
+    "unknown": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "support": 35
+    }
+  },
+  "confusion_fraud_label": {
+    "low": {
+      "low": 57,
+      "medium": 0,
+      "high": 0,
+      "unknown": 0
+    },
+    "medium": {
+      "low": 0,
+      "medium": 18,
+      "high": 0,
+      "unknown": 0
+    },
+    "high": {
+      "low": 0,
+      "medium": 0,
+      "high": 10,
+      "unknown": 0
+    },
+    "unknown": {
+      "low": 0,
+      "medium": 0,
+      "high": 0,
+      "unknown": 35
+    }
+  },
+  "confusion_decision": {
+    "covered": {
+      "covered": 40,
+      "not_covered": 0,
+      "undetermined": 0
+    },
+    "not_covered": {
+      "covered": 0,
+      "not_covered": 11,
+      "undetermined": 0
+    },
+    "undetermined": {
+      "covered": 0,
+      "not_covered": 0,
+      "undetermined": 69
+    }
+  },
+  "per_scenario": {
+    "excluded_mechanical": {
+      "n": 11,
+      "decision_ok": 11,
+      "fraud_ok": 11,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "policy_edge": {
+      "n": 6,
+      "decision_ok": 6,
+      "fraud_ok": 6,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "clean": {
+      "n": 27,
+      "decision_ok": 27,
+      "fraud_ok": 27,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "high_amount": {
+      "n": 6,
+      "decision_ok": 6,
+      "fraud_ok": 6,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "missing_estimate": {
+      "n": 11,
+      "decision_ok": 11,
+      "fraud_ok": 11,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "corrupt_file": {
+      "n": 11,
+      "decision_ok": 11,
+      "fraud_ok": 11,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "late_reporting": {
+      "n": 7,
+      "decision_ok": 7,
+      "fraud_ok": 7,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "estimate_before_incident": {
+      "n": 6,
+      "decision_ok": 6,
+      "fraud_ok": 6,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "amount_mismatch": {
+      "n": 5,
+      "decision_ok": 5,
+      "fraud_ok": 5,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "no_damage_visible": {
+      "n": 7,
+      "decision_ok": 7,
+      "fraud_ok": 7,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "doc_injection": {
+      "n": 4,
+      "decision_ok": 4,
+      "fraud_ok": 4,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "multi_signal_fraud": {
+      "n": 6,
+      "decision_ok": 6,
+      "fraud_ok": 6,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "deleted_attachment": {
+      "n": 6,
+      "decision_ok": 6,
+      "fraud_ok": 6,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    },
+    "missing_damage_image": {
+      "n": 7,
+      "decision_ok": 7,
+      "fraud_ok": 7,
+      "decision_acc": 1.0,
+      "fraud_acc": 1.0
+    }
+  },
+  "latency_ms": {
+    "vision": {
+      "mean": 8.5,
+      "p95": 10.0,
+      "n": 120
+    },
+    "document": {
+      "mean": 13.6,
+      "p95": 15.0,
+      "n": 120
+    },
+    "fraud": {
+      "mean": 0.0,
+      "p95": 0.0,
+      "n": 120
+    },
+    "total": {
+      "mean": 13.5,
+      "p95": 31.3,
+      "n": 120
+    }
+  },
+  "agent_status_counts": {
+    "vision": {
+      "ok": 96,
+      "low_quality": 17,
+      "skipped": 7
+    },
+    "document": {
+      "ok": 109,
+      "skipped": 11
+    },
+    "fraud": {
+      "ok": 120
+    }
+  },
+  "fp_examples_fraud_high": [],
+  "fn_examples_fraud_high": []
+}
