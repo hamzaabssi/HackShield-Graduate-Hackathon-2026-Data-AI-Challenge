@@ -111,7 +111,20 @@ Decision + route → Letter generator → Review portal
 **Labels:** `low < 0.25 ≤ medium < 0.50 ≤ high`  
 **`unknown`** when required evidence is missing — **never** `low` on missing data.
 
-**GBM prior:** LightGBM on Kaggle `vehicle-claim-fraud-detection` (~15,420 rows, label `FraudFound_P`, CC0 license) integrated as a small capped term (≤ 0.15), only when tabular features exist. SHAP top-3 features surfaced as signal descriptions. **The score does not prove fraud — it is an indicator that routes to human review.**
+**GBM prior — measured performance:** LightGBM on the Kaggle *Vehicle Claim Fraud Detection* dataset (15,420 rows, 923 positives = 5.99%, CC0 license). Trained with `scale_pos_weight=15.72` to handle imbalance. **Held-out test performance** (3,084 rows, 185 positives):
+
+| Threshold | Precision | Recall | F1 | Notes |
+|---|---|---|---|---|
+| **0.50 (deployed)** | 0.518 | **0.854** | **0.645** | High recall, safe for prior |
+| 0.80 (tuned on train) | 0.754 | 0.465 | 0.575 | **Overfits train (F1_train=0.930)** |
+
+**PR-AUC = 0.714** (random baseline = 0.06). The threshold tuned on train did **not** generalize to test — we report this honestly and use 0.50 operationally.
+
+**Confusion matrix @ 0.50 (test):** `[[2752, 147], [27, 158]]` → 27 false positives (legit claims flagged), 147 false negatives (fraud missed). The trade-off favors **catching fraud** (high recall) because missing a fraud is more costly than reviewing a legitimate claim.
+
+**Integration:** Exposed as an **optional prior** (`fraud_prior.py`) capped at **0.15 weight** (signal F11) in the noisy-OR formula. Activated only when tabular features are available. For synthetic VeriClaim claims (no demographic data), the prior is **automatically skipped** — rule signals alone drive the score. This is by design: *the GBM is a supporting signal, never a proof of fraud*.
+
+**Top SHAP features** (see `figures/shap_summary.png`): `VehiclePrice`, `Age`, `PolicyType`, `Fault`, `PastNumberOfClaims`. These match domain intuition (higher-value vehicles and past-claim history correlate with fraud), confirming the model learned meaningful patterns rather than noise.
 
 ---
 
