@@ -87,7 +87,7 @@ def extract_estimate(file_path):
 
     # Extract a monetary amount.
     amount = re.search(
-        r"(?:€|EUR)\s*([\d\s.,]+)|([\d\s.,]+)\s*(?:€|EUR)",
+        r"(?:€|EUR)\s*([\d.,]+)|([\d.,]+)\s*(?:€|EUR)",
         text,
         re.IGNORECASE
     )

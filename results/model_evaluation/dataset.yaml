@@ -1,0 +1,12 @@
+
+path: C:/Users/Hp/Desktop/hackathon/HackShield-Graduate-Hackathon-2026-Data-AI-Challenge/results/model_evaluation
+train: images/val
+val: images/val
+names:
+  0: be_den
+  1: mat_bo_phan
+  2: mop_lom
+  3: rach
+  4: thung
+  5: tray_son
+  6: vo_kinh
